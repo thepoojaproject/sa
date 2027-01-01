@@ -1,0 +1,81 @@
+name: Build Recharge Reminder APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Find project directory
+        shell: bash
+        run: |
+          CONFIG_PATH="$(find "$GITHUB_WORKSPACE" -maxdepth 6 -type f -name capacitor.config.ts -not -path '*/node_modules/*' -print -quit)"
+          if [ -z "$CONFIG_PATH" ]; then
+            echo "::error::capacitor.config.ts was not found. Upload the project files, including package.json and capacitor.config.ts."
+            find "$GITHUB_WORKSPACE" -maxdepth 5 -type f | sort
+            exit 1
+          fi
+          PROJECT_DIR="$(dirname "$CONFIG_PATH")"
+          PROJECT_DIR="${PROJECT_DIR#"$GITHUB_WORKSPACE"/}"
+          if [ "$PROJECT_DIR" = "$GITHUB_WORKSPACE" ]; then PROJECT_DIR="."; fi
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Detected project directory: $PROJECT_DIR"
+
+      - name: Install dependencies
+        shell: bash
+        run: |
+          cd "$GITHUB_WORKSPACE/$PROJECT_DIR"
+          npm install
+
+      - name: Verify web assets
+        shell: bash
+        run: |
+          cd "$GITHUB_WORKSPACE/$PROJECT_DIR"
+          echo "Project directory: $(pwd)"
+          test -f package.json || { echo "::error::package.json missing"; exit 1; }
+          test -f www/index.html || { echo "::error::www/index.html missing. Ensure the webpage is inside the www folder."; find . -maxdepth 4 -type f | sort; exit 1; }
+          echo "Verified package.json, capacitor.config.ts and www/index.html"
+          ls -la www
+
+      - name: Generate Android project
+        shell: bash
+        run: |
+          cd "$GITHUB_WORKSPACE/$PROJECT_DIR"
+          npx cap add android
+
+      - name: Sync web app
+        shell: bash
+        run: |
+          cd "$GITHUB_WORKSPACE/$PROJECT_DIR"
+          npx cap sync android
+
+      - name: Build debug APK
+        shell: bash
+        run: |
+          cd "$GITHUB_WORKSPACE/$PROJECT_DIR/android"
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: recharge-reminder-debug-apk
+          path: ${{ env.PROJECT_DIR }}/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
